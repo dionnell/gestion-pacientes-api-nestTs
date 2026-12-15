@@ -1,0 +1,260 @@
+// Esquema inicial según el plan del proyecto (sección 3).
+// Convención: campos en camelCase en el código, columnas y tablas en snake_case en la BD.
+// Todas las tablas de negocio llevan organization_id (multi-tenant).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // URL pooled de Neon (la app)
+  directUrl = env("DIRECT_URL") // URL directa de Neon (migraciones)
+}
+
+enum UserRole {
+  ADMIN
+  PROFESSIONAL
+  SECRETARY
+}
+
+enum ProfessionType {
+  KINESIOLOGIST
+  PSYCHOLOGIST
+}
+
+enum PatientStatus {
+  ACTIVE
+  ARCHIVED
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum GoalStatus {
+  PENDING
+  IN_PROGRESS
+  ACHIEVED
+  DISCARDED
+}
+
+enum ConsentType {
+  INFORMED_TREATMENT
+  DATA_PROCESSING
+}
+
+enum AuditAction {
+  READ
+  CREATE
+  UPDATE
+  ARCHIVE
+}
+
+model Organization {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users            User[]
+  patients         Patient[]
+  consents         Consent[]
+  appointments     Appointment[]
+  sessionNotes     SessionNote[]
+  treatmentGoals   TreatmentGoal[]
+  indications      Indication[]
+  auditLogs        AuditLog[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String          @id @default(uuid()) @db.Uuid
+  organizationId String          @map("organization_id") @db.Uuid
+  email          String          @unique
+  passwordHash   String          @map("password_hash")
+  firstName      String          @map("first_name")
+  lastName       String          @map("last_name")
+  role           UserRole
+  profession     ProfessionType? // solo para profesionales
+  isActive       Boolean         @default(true) @map("is_active")
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization  @relation(fields: [organizationId], references: [id])
+  appointments Appointment[]
+  sessionNotes SessionNote[]
+  indications  Indication[]
+  auditLogs    AuditLog[]
+
+  @@index([organizationId])
+  @@map("users")
+}
+
+model Patient {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @map("organization_id") @db.Uuid
+  firstName      String        @map("first_name")
+  lastName       String        @map("last_name")
+  email          String?
+  phone          String?
+  birthDate      DateTime?     @map("birth_date") @db.Date
+  reasonForVisit String?       @map("reason_for_visit") @db.Text
+  status         PatientStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  consents       Consent[]
+  appointments   Appointment[]
+  sessionNotes   SessionNote[]
+  treatmentGoals TreatmentGoal[]
+  indications    Indication[]
+
+  @@index([organizationId, lastName])
+  @@map("patients")
+}
+
+model Consent {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  patientId      String      @map("patient_id") @db.Uuid
+  type           ConsentType
+  version        String
+  acceptedAt     DateTime    @map("accepted_at") @db.Timestamptz(6)
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  patient      Patient      @relation(fields: [patientId], references: [id])
+
+  @@index([organizationId, patientId])
+  @@map("consents")
+}
+
+model Appointment {
+  id             String            @id @default(uuid()) @db.Uuid
+  organizationId String            @map("organization_id") @db.Uuid
+  patientId      String            @map("patient_id") @db.Uuid
+  professionalId String            @map("professional_id") @db.Uuid
+  startsAt       DateTime          @map("starts_at") @db.Timestamptz(6) // UTC
+  endsAt         DateTime          @map("ends_at") @db.Timestamptz(6) // UTC
+  status         AppointmentStatus @default(SCHEDULED)
+  recurrenceId   String?           @map("recurrence_id") @db.Uuid // agrupa sesiones recurrentes
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  patient      Patient      @relation(fields: [patientId], references: [id])
+  professional User         @relation(fields: [professionalId], references: [id])
+  sessionNote  SessionNote?
+
+  // La constraint anti solapamiento se agrega con SQL en la Fase 3: ver prisma/sql/
+  @@index([organizationId, professionalId, startsAt])
+  @@index([organizationId, startsAt])
+  @@map("appointments")
+}
+
+model SessionNote {
+  id            String   @id @default(uuid()) @db.Uuid
+  organizationId String  @map("organization_id") @db.Uuid
+  patientId     String   @map("patient_id") @db.Uuid
+  appointmentId String   @unique @map("appointment_id") @db.Uuid
+  authorId      String   @map("author_id") @db.Uuid
+  evolution     String   @db.Text
+  // Solo visible para su autor: se protege en el backend con un guard.
+  privateNote   String?  @map("private_note") @db.Text
+  // Campos específicos por profesión (EVA de dolor, rango de movimiento, etc.)
+  templateData  Json?    @map("template_data")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization        @relation(fields: [organizationId], references: [id])
+  patient      Patient             @relation(fields: [patientId], references: [id])
+  appointment  Appointment         @relation(fields: [appointmentId], references: [id])
+  author       User                @relation(fields: [authorId], references: [id])
+  goalProgress SessionGoalProgress[]
+
+  @@index([organizationId, patientId])
+  @@map("session_notes")
+}
+
+model TreatmentGoal {
+  id             String     @id @default(uuid()) @db.Uuid
+  organizationId String     @map("organization_id") @db.Uuid
+  patientId      String     @map("patient_id") @db.Uuid
+  description    String     @db.Text
+  status         GoalStatus @default(PENDING)
+  startDate      DateTime   @map("start_date") @db.Date
+  targetDate     DateTime?  @map("target_date") @db.Date
+  achievedAt     DateTime?  @map("achieved_at") @db.Timestamptz(6)
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization          @relation(fields: [organizationId], references: [id])
+  patient      Patient               @relation(fields: [patientId], references: [id])
+  progress     SessionGoalProgress[]
+
+  @@index([organizationId, patientId])
+  @@map("treatment_goals")
+}
+
+// Avance de un objetivo registrado en una sesión.
+model SessionGoalProgress {
+  sessionNoteId   String @map("session_note_id") @db.Uuid
+  goalId          String @map("goal_id") @db.Uuid
+  progressPercent Int?   @map("progress_percent")
+  comment         String? @db.Text
+
+  sessionNote SessionNote   @relation(fields: [sessionNoteId], references: [id])
+  goal        TreatmentGoal @relation(fields: [goalId], references: [id])
+
+  @@id([sessionNoteId, goalId])
+  @@map("session_goal_progress")
+}
+
+model Indication {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  patientId      String    @map("patient_id") @db.Uuid
+  createdById    String    @map("created_by_id") @db.Uuid
+  title          String
+  content        String    @db.Text
+  // Lista de ejercicios u otros ítems estructurados
+  items          Json?
+  // Se guarda el hash del token, nunca el token en claro
+  tokenHash      String    @unique @map("token_hash")
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(6)
+  sentAt         DateTime? @map("sent_at") @db.Timestamptz(6)
+  openedAt       DateTime? @map("opened_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  patient      Patient      @relation(fields: [patientId], references: [id])
+  createdBy    User         @relation(fields: [createdById], references: [id])
+
+  @@index([organizationId, patientId])
+  @@map("indications")
+}
+
+model AuditLog {
+  id             String      @id @default(uuid()) @db.Uuid
+  organizationId String      @map("organization_id") @db.Uuid
+  userId         String?     @map("user_id") @db.Uuid
+  action         AuditAction
+  entity         String
+  entityId       String      @map("entity_id")
+  metadata       Json?
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User?        @relation(fields: [userId], references: [id])
+
+  @@index([organizationId, entity, entityId])
+  @@map("audit_logs")
+}
