@@ -36,7 +36,7 @@ export class PrismaUserRepository implements UserRepository {
   ): Promise<OrganizationUser> {
     const row: OrganizationUser = await this.prisma
       .forTenant(organizationId)
-      .user.create({ data, select: USER_FIELDS });
+      .user.create({ data: { ...data, organizationId }, select: USER_FIELDS });
     return row;
   }
 
