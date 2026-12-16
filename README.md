@@ -54,6 +54,8 @@ src/
 └── modules/
     ├── auth/                  # registro, login, refresh, logout (Fase 1)
     ├── users/                 # equipo de la organización (Fase 1)
+    ├── patients/              # pacientes y consentimiento informado (Fase 2)
+    ├── audit/                 # registro de auditoría (Fase 2)
     └── health/                # módulo de ejemplo
         ├── domain/            # tipos y puertos (sin dependencias de Nest ni Prisma)
         ├── application/       # casos de uso (un archivo por acción)
@@ -125,6 +127,43 @@ Sube la carpeta `prisma/migrations` al repositorio: en producción se aplica con
 - **Safari y cookies entre dominios distintos:** con front y API en dominios distintos, Safari bloquea la cookie de refresh y la sesión se pierde al recargar. La solución definitiva es usar un dominio propio para ambos (por ejemplo `app.tudominio.cl` y `api.tudominio.cl`) con `COOKIE_SAME_SITE=lax`.
 - Si se abren varias pestañas a la vez, dos renovaciones simultáneas pueden cerrar la sesión (por la detección de reutilización). Se puede resolver más adelante con un período de gracia.
 - Pendiente de esta fase: recuperación de contraseña por correo y 2FA para profesionales.
+
+## Pacientes y consentimiento (Fase 2)
+
+| Ruta | Roles | Qué hace |
+| --- | --- | --- |
+| `GET /api/patients?search=&status=&page=&pageSize=` | todos | Búsqueda rápida y paginada (nombre, apellido, correo, teléfono) |
+| `POST /api/patients` | todos | Registra un paciente y, opcionalmente, los consentimientos que aceptó |
+| `GET /api/patients/:id` | todos | Ficha con consentimientos y su estado (queda auditado) |
+| `PATCH /api/patients/:id` | todos | Edita datos; enviar `""` o `null` borra un dato opcional |
+| `POST /api/patients/:id/archive` y `/restore` | ADMIN, PROFESSIONAL | Archiva o restaura (los pacientes nunca se borran) |
+| `POST /api/patients/:id/consents` | todos | Registra la aceptación de la versión **vigente** de un consentimiento |
+| `GET /api/patients/:id/audit` | ADMIN | Quién consultó o modificó la ficha y cuándo |
+| `GET /api/consent-templates` | todos | Textos y versión vigente de los consentimientos |
+
+Cómo funciona:
+
+- **Consentimiento con fecha y versión:** cada aceptación es un registro nuevo (no se sobrescribe) con tipo, versión, fecha y quién lo registró. La versión la define siempre el servidor (`modules/patients/domain/consent-templates.ts`); el cliente no puede enviarla. Si cambias un texto, sube su versión: quienes aceptaron la anterior quedan como **Desactualizado** (`VALID` / `OUTDATED` / `MISSING`).
+- **Los textos de los consentimientos son una base genérica**: deben ser revisados por un abogado especialista antes del lanzamiento.
+- **Auditoría:** se registra crear, consultar, editar, archivar, restaurar y consentimientos. La auditoría guarda solo nombres de campos, nunca el contenido clínico.
+- **Archivar, no borrar:** un paciente archivado no aparece en la lista por defecto y no se puede editar ni registrar consentimientos hasta restaurarlo.
+- Todo usa `prisma.forTenant(organizationId)`: una organización no puede ver ni modificar pacientes de otra.
+
+### Migración
+
+Esta fase agrega valores a `AuditAction`, la columna `recorded_by_id` en `consents` y un índice en `patients`:
+
+```bash
+npx prisma migrate dev --name patients_consent_audit
+```
+
+Sube la carpeta `prisma/migrations` al repositorio.
+
+### Limitaciones conocidas
+
+- La búsqueda ignora mayúsculas pero **no acentos** ("Perez" no encuentra "Pérez"). Se puede resolver más adelante con la extensión `unaccent` de PostgreSQL.
+- Crear un paciente con consentimientos, y su registro de auditoría, son operaciones consecutivas, no una sola transacción. Si una falla a medias, el paciente queda creado y el consentimiento se puede registrar desde su ficha.
+- Los datos del paciente aún no están cifrados a nivel de campo (previsto en la Fase 7).
 
 ## Base de datos
 

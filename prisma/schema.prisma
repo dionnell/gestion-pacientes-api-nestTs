@@ -53,6 +53,8 @@ enum AuditAction {
   CREATE
   UPDATE
   ARCHIVE
+  RESTORE
+  CONSENT
 }
 
 model Organization {
@@ -92,6 +94,7 @@ model User {
   indications  Indication[]
   auditLogs    AuditLog[]
   refreshTokens RefreshToken[]
+  recordedConsents Consent[]
 
   @@index([organizationId])
   @@map("users")
@@ -118,6 +121,7 @@ model Patient {
   indications    Indication[]
 
   @@index([organizationId, lastName])
+  @@index([organizationId, status])
   @@map("patients")
 }
 
@@ -128,10 +132,12 @@ model Consent {
   type           ConsentType
   version        String
   acceptedAt     DateTime    @map("accepted_at") @db.Timestamptz(6)
+  recordedById   String?     @map("recorded_by_id") @db.Uuid
   createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization @relation(fields: [organizationId], references: [id])
   patient      Patient      @relation(fields: [patientId], references: [id])
+  recordedBy   User?        @relation(fields: [recordedById], references: [id])
 
   @@index([organizationId, patientId])
   @@map("consents")

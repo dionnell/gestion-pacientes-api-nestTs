@@ -12,6 +12,27 @@ import {
   RefreshTokenRepository,
   StoredRefreshToken,
 } from '../../src/modules/auth/domain/refresh-token.repository';
+import type {
+  AuditEvent,
+  NewAuditEntry,
+} from '../../src/modules/audit/domain/audit-entry';
+import { AuditLogRepository } from '../../src/modules/audit/domain/audit-log.repository';
+import type {
+  NewConsent,
+  PatientConsent,
+} from '../../src/modules/patients/domain/consent';
+import type {
+  NewPatient,
+  Page,
+  Patient,
+  PatientChanges,
+  PatientSearch,
+  PatientStatus,
+} from '../../src/modules/patients/domain/patient';
+import {
+  ConsentRepository,
+  PatientRepository,
+} from '../../src/modules/patients/domain/patient.repository';
 import type { OrganizationUser } from '../../src/modules/users/domain/organization-user';
 import {
   NewUser,
@@ -36,6 +57,17 @@ export class InMemoryStore {
   organizations = new Map<string, string>(); // id -> nombre
   users: UserRecord[] = [];
   refreshTokens: (StoredRefreshToken & { tokenHash: string })[] = [];
+  patients: (Patient & { organizationId: string })[] = [];
+  consents: (PatientConsent & {
+    organizationId: string;
+    patientId: string;
+  })[] = [];
+  auditLogs: (AuditEvent & {
+    organizationId: string;
+    entity: string;
+    entityId: string;
+    userId: string | null;
+  })[] = [];
 }
 
 export class InMemoryAccountRepository extends AccountRepository {
@@ -159,5 +191,164 @@ export class InMemoryUserRepository extends UserRepository {
 
   emailExists(email: string): Promise<boolean> {
     return Promise.resolve(this.store.users.some((u) => u.email === email));
+  }
+}
+
+export class InMemoryPatientRepository extends PatientRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  search(organizationId: string, query: PatientSearch): Promise<Page<Patient>> {
+    const terms = (query.search ?? '')
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+
+    const matching = this.store.patients
+      .filter((p) => p.organizationId === organizationId)
+      .filter((p) => query.status === 'ALL' || p.status === query.status)
+      .filter((p) =>
+        terms.every((term) =>
+          [p.firstName, p.lastName, p.email ?? '', p.phone ?? '']
+            .join(' ')
+            .toLowerCase()
+            .includes(term),
+        ),
+      )
+      .sort(
+        (a, b) =>
+          a.lastName.localeCompare(b.lastName) ||
+          a.firstName.localeCompare(b.firstName),
+      );
+
+    const start = (query.page - 1) * query.pageSize;
+    return Promise.resolve({
+      items: matching.slice(start, start + query.pageSize),
+      total: matching.length,
+      page: query.page,
+      pageSize: query.pageSize,
+    });
+  }
+
+  findById(organizationId: string, id: string): Promise<Patient | null> {
+    return Promise.resolve(this.find(organizationId, id) ?? null);
+  }
+
+  create(organizationId: string, data: NewPatient): Promise<Patient> {
+    const now = new Date();
+    const patient = {
+      id: randomUUID(),
+      organizationId,
+      status: 'ACTIVE' as PatientStatus,
+      createdAt: now,
+      updatedAt: now,
+      ...data,
+    };
+    this.store.patients.push(patient);
+    return Promise.resolve(patient);
+  }
+
+  update(
+    organizationId: string,
+    id: string,
+    changes: PatientChanges,
+  ): Promise<Patient | null> {
+    const patient = this.find(organizationId, id);
+    if (!patient) return Promise.resolve(null);
+    Object.assign(patient, changes, { updatedAt: new Date() });
+    return Promise.resolve(patient);
+  }
+
+  setStatus(
+    organizationId: string,
+    id: string,
+    status: PatientStatus,
+  ): Promise<Patient | null> {
+    const patient = this.find(organizationId, id);
+    if (!patient) return Promise.resolve(null);
+    patient.status = status;
+    return Promise.resolve(patient);
+  }
+
+  private find(organizationId: string, id: string) {
+    return this.store.patients.find(
+      (p) => p.id === id && p.organizationId === organizationId,
+    );
+  }
+}
+
+export class InMemoryConsentRepository extends ConsentRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  listByPatient(
+    organizationId: string,
+    patientId: string,
+  ): Promise<PatientConsent[]> {
+    return Promise.resolve(
+      this.store.consents.filter(
+        (c) => c.organizationId === organizationId && c.patientId === patientId,
+      ),
+    );
+  }
+
+  record(
+    organizationId: string,
+    patientId: string,
+    recordedById: string,
+    consents: NewConsent[],
+  ): Promise<void> {
+    const author = this.store.users.find((u) => u.id === recordedById);
+    for (const consent of consents) {
+      this.store.consents.push({
+        id: randomUUID(),
+        organizationId,
+        patientId,
+        recordedBy: author ? `${author.firstName} ${author.lastName}` : null,
+        ...consent,
+      });
+    }
+    return Promise.resolve();
+  }
+}
+
+export class InMemoryAuditLogRepository extends AuditLogRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  record(organizationId: string, entry: NewAuditEntry): Promise<void> {
+    const author = this.store.users.find((u) => u.id === entry.userId);
+    this.store.auditLogs.push({
+      id: randomUUID(),
+      organizationId,
+      entity: entry.entity,
+      entityId: entry.entityId,
+      userId: entry.userId,
+      action: entry.action,
+      metadata: entry.metadata ?? null,
+      createdAt: new Date(),
+      userName: author ? `${author.firstName} ${author.lastName}` : null,
+    });
+    return Promise.resolve();
+  }
+
+  listForEntity(
+    organizationId: string,
+    entity: string,
+    entityId: string,
+  ): Promise<AuditEvent[]> {
+    return Promise.resolve(
+      this.store.auditLogs
+        .filter(
+          (log) =>
+            log.organizationId === organizationId &&
+            log.entity === entity &&
+            log.entityId === entityId,
+        )
+        .reverse(),
+    );
   }
 }
