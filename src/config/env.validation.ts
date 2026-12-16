@@ -10,6 +10,16 @@ const envSchema = z.object({
     .min(1, 'DATABASE_URL es obligatoria (URL pooled de Neon)'),
   DIRECT_URL: z.string().min(1).optional(),
   FRONTEND_URL: z.url('FRONTEND_URL debe ser una URL válida'),
+
+  JWT_ACCESS_SECRET: z
+    .string()
+    .min(32, 'JWT_ACCESS_SECRET debe tener al menos 32 caracteres'),
+  ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
+  REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
+  // En producción con front y API en dominios distintos (Vercel + Render) usar "none".
+  // Solo para tests: desactiva el límite de peticiones.
+  DISABLE_RATE_LIMIT: z.enum(['true', 'false']).default('false'),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
 });
 
 export type Env = z.infer<typeof envSchema>;

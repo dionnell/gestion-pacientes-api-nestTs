@@ -12,7 +12,7 @@ API de gestión de pacientes y citas para kinesiólogos y psicólogos.
 
 ```bash
 npm install                      # también ejecuta "prisma generate"
-cp .env.example .env             # y completa DATABASE_URL, DIRECT_URL y FRONTEND_URL
+cp .env.example .env             # completa DATABASE_URL, DIRECT_URL, FRONTEND_URL y JWT_ACCESS_SECRET
 npx prisma migrate dev --name init   # crea las tablas en Neon
 npm run start:dev
 ```
@@ -47,7 +47,13 @@ src/
 ├── config/                    # validación de variables de entorno (zod)
 ├── infrastructure/
 │   └── database/              # PrismaService y PrismaModule (global)
+├── common/
+│   ├── auth/                  # guards (JWT y roles), decoradores (@Public, @Roles, @CurrentUser)
+│   ├── domain/                # roles y profesiones
+│   └── security/              # hash de contraseñas y firma de tokens
 └── modules/
+    ├── auth/                  # registro, login, refresh, logout (Fase 1)
+    ├── users/                 # equipo de la organización (Fase 1)
     └── health/                # módulo de ejemplo
         ├── domain/            # tipos y puertos (sin dependencias de Nest ni Prisma)
         ├── application/       # casos de uso (un archivo por acción)
@@ -76,6 +82,49 @@ modules/patients/
 ```
 
 Luego impórtalo en `AppModule`.
+
+## Autenticación, roles y organizaciones (Fase 1)
+
+| Ruta | Acceso | Qué hace |
+| --- | --- | --- |
+| `POST /api/auth/register` | público | Crea una organización y su administrador |
+| `POST /api/auth/login` | público | Inicia sesión |
+| `POST /api/auth/refresh` | cookie | Renueva la sesión (rota el refresh token) |
+| `POST /api/auth/logout` | cookie | Cierra la sesión |
+| `GET /api/auth/me` | autenticado | Usuario y organización actuales |
+| `GET/POST /api/users` | ADMIN | Lista y crea usuarios de la organización |
+| `PATCH /api/users/:id/activate` y `/deactivate` | ADMIN | Activa o desactiva usuarios |
+
+Cómo funciona:
+
+- **Access token (JWT, 15 min)** en el header `Authorization: Bearer`. **Refresh token** opaco (30 días) en una cookie `httpOnly`; en la base de datos solo se guarda su hash. Cada refresh lo rota, y si alguien reutiliza uno ya usado se cierran todas las sesiones del usuario.
+- **Todo es privado por defecto**: los guards globales exigen token salvo en rutas marcadas con `@Public()`. Los permisos por rol se declaran con `@Roles('ADMIN')`.
+- **Aislamiento por organización centralizado:** los repositorios usan `prisma.forTenant(organizationId)`, un cliente que agrega `organization_id` a toda consulta y a todo dato creado (`infrastructure/database/tenant-scope.ts`). Las operaciones que no puede acotar (como `upsert`) se rechazan. Las consultas globales (login, correo único) usan el cliente normal de forma explícita.
+- Contraseñas con bcrypt (costo 12), mínimo 10 caracteres. Límite de peticiones: 5/min en registro, 10/min en login.
+
+### Variables de entorno nuevas
+
+| Variable | Descripción |
+| --- | --- |
+| `JWT_ACCESS_SECRET` | Secreto para firmar los access tokens (32 caracteres o más) |
+| `COOKIE_SAME_SITE` | `lax` en local. En producción con front (Vercel) y API (Render) en dominios distintos: `none` |
+| `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | Opcionales (15 y 30 por defecto) |
+
+### Migración
+
+Esta fase agrega la tabla `refresh_tokens`:
+
+```bash
+npx prisma migrate dev --name auth_refresh_tokens
+```
+
+Sube la carpeta `prisma/migrations` al repositorio: en producción se aplica con `prisma migrate deploy`.
+
+### Limitaciones conocidas
+
+- **Safari y cookies entre dominios distintos:** con front y API en dominios distintos, Safari bloquea la cookie de refresh y la sesión se pierde al recargar. La solución definitiva es usar un dominio propio para ambos (por ejemplo `app.tudominio.cl` y `api.tudominio.cl`) con `COOKIE_SAME_SITE=lax`.
+- Si se abren varias pestañas a la vez, dos renovaciones simultáneas pueden cerrar la sesión (por la detección de reutilización). Se puede resolver más adelante con un período de gracia.
+- Pendiente de esta fase: recuperación de contraseña por correo y 2FA para profesionales.
 
 ## Base de datos
 
