@@ -104,6 +104,29 @@ Cómo funciona:
 - **Aislamiento por organización centralizado:** los repositorios usan `prisma.forTenant(organizationId)`, un cliente que agrega `organization_id` a toda consulta y a todo dato creado (`infrastructure/database/tenant-scope.ts`). Las operaciones que no puede acotar (como `upsert`) se rechazan. Las consultas globales (login, correo único) usan el cliente normal de forma explícita.
 - Contraseñas con bcrypt (costo 12), mínimo 10 caracteres. Límite de peticiones: 5/min en registro, 10/min en login.
 
+### Recuperación de contraseña
+
+| Ruta | Qué hace |
+| --- | --- |
+| `POST /api/auth/forgot-password` | Envía un enlace por correo. Responde **204 siempre**, exista o no el correo |
+| `POST /api/auth/reset-password` | Cambia la contraseña con el token del enlace (`{ token, password }`) |
+
+- El enlace (`FRONTEND_URL/reset-password#token=...`) **vale 30 minutos y se usa una sola vez**. El token va en el fragmento (`#`), que el navegador no envía al servidor, y en la base de datos solo se guarda su hash.
+- No revela qué correos están registrados: la respuesta y el tiempo son los mismos. El envío del correo no se espera.
+- Un solo correo por minuto por cuenta; un enlace nuevo anula los anteriores; límite de 3 solicitudes por minuto por IP.
+- Al cambiar la contraseña se **cierran todas las sesiones abiertas** del usuario.
+- El correo es genérico: solo contiene el enlace, nunca datos clínicos.
+
+**Correo con Resend:** crea una API key en [resend.com](https://resend.com) y define `RESEND_API_KEY` y `EMAIL_FROM` (ej: `Pacientes <no-reply@tudominio.cl>`). Para enviar a cualquier destinatario hay que **verificar tu dominio** en Resend (registros SPF y DKIM); mientras tanto, con `onboarding@resend.dev` solo llegan correos a tu propia cuenta de Resend. Sin `RESEND_API_KEY`, en desarrollo el enlace se imprime en la consola y en producción no se envía nada.
+
+Migración de esta parte (tabla `password_reset_tokens`):
+
+```bash
+npx prisma migrate dev --name password_reset_tokens
+```
+
+Pendiente: borrar periódicamente los tokens vencidos (tarea programada) y, más adelante, un "cambiar contraseña" para quien ya tiene sesión.
+
 ### Variables de entorno nuevas
 
 | Variable | Descripción |
@@ -111,6 +134,8 @@ Cómo funciona:
 | `JWT_ACCESS_SECRET` | Secreto para firmar los access tokens (32 caracteres o más) |
 | `COOKIE_SAME_SITE` | `lax` en local. En producción con front (Vercel) y API (Render) en dominios distintos: `none` |
 | `ACCESS_TOKEN_TTL_MINUTES` / `REFRESH_TOKEN_TTL_DAYS` | Opcionales (15 y 30 por defecto) |
+| `RESEND_API_KEY` / `EMAIL_FROM` | Envío de correos (recuperación de contraseña) |
+| `PASSWORD_RESET_TTL_MINUTES` | Vigencia del enlace de recuperación (30 por defecto) |
 
 ### Migración
 
@@ -126,7 +151,7 @@ Sube la carpeta `prisma/migrations` al repositorio: en producción se aplica con
 
 - **Safari y cookies entre dominios distintos:** con front y API en dominios distintos, Safari bloquea la cookie de refresh y la sesión se pierde al recargar. La solución definitiva es usar un dominio propio para ambos (por ejemplo `app.tudominio.cl` y `api.tudominio.cl`) con `COOKIE_SAME_SITE=lax`.
 - Si se abren varias pestañas a la vez, dos renovaciones simultáneas pueden cerrar la sesión (por la detección de reutilización). Se puede resolver más adelante con un período de gracia.
-- Pendiente de esta fase: recuperación de contraseña por correo y 2FA para profesionales.
+- Pendiente de la Fase 1: 2FA para profesionales.
 
 ## Pacientes y consentimiento (Fase 2)
 

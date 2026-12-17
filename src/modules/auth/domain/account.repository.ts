@@ -18,6 +18,10 @@ export interface NewOrganizationAdmin {
 export abstract class AccountRepository {
   abstract findByEmail(email: string): Promise<Account | null>;
   abstract findById(id: string): Promise<Account | null>;
+  abstract updatePasswordHash(
+    userId: string,
+    passwordHash: string,
+  ): Promise<void>;
   /** Crea la organización y su primer administrador en una sola operación. */
   abstract createOrganizationWithAdmin(
     input: NewOrganizationAdmin,

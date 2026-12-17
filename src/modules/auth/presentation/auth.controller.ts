@@ -23,6 +23,8 @@ import { GetProfileUseCase } from '../application/get-profile.use-case';
 import { LoginUseCase } from '../application/login.use-case';
 import { LogoutUseCase } from '../application/logout.use-case';
 import { RefreshSessionUseCase } from '../application/refresh-session.use-case';
+import { RequestPasswordResetUseCase } from '../application/request-password-reset.use-case';
+import { ResetPasswordUseCase } from '../application/reset-password.use-case';
 import { RegisterOrganizationUseCase } from '../application/register-organization.use-case';
 import type { Session } from '../domain/session';
 import {
@@ -30,7 +32,9 @@ import {
   SessionUserDto,
   toAuthResponse,
 } from './dto/auth-response.dto';
+import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
+import { ResetPasswordDto } from './dto/reset-password.dto';
 import { RegisterDto } from './dto/register.dto';
 import {
   REFRESH_COOKIE_NAME,
@@ -48,6 +52,8 @@ export class AuthController {
     private readonly refreshSession: RefreshSessionUseCase,
     private readonly logout: LogoutUseCase,
     private readonly getProfile: GetProfileUseCase,
+    private readonly requestPasswordReset: RequestPasswordResetUseCase,
+    private readonly resetPassword: ResetPasswordUseCase,
     private readonly cookie: RefreshCookieService,
   ) {}
 
@@ -111,6 +117,30 @@ export class AuthController {
   ): Promise<void> {
     await this.logout.execute(this.readRefreshToken(request));
     this.cookie.clear(response);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 3, ttl: ONE_MINUTE } })
+  @Post('forgot-password')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Envía un enlace para restablecer la contraseña',
+    description:
+      'Responde siempre igual, exista o no el correo, para no revelar qué cuentas existen.',
+  })
+  async forgotPassword(@Body() dto: ForgotPasswordDto): Promise<void> {
+    await this.requestPasswordReset.execute(dto.email);
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: ONE_MINUTE } })
+  @Post('reset-password')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Establece una contraseña nueva con el enlace del correo',
+  })
+  async resetPasswordWithToken(@Body() dto: ResetPasswordDto): Promise<void> {
+    await this.resetPassword.execute(dto);
   }
 
   @Get('me')

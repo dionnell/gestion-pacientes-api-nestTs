@@ -36,6 +36,18 @@ describe('Límite de peticiones en el login (e2e)', () => {
     await app.close();
   });
 
+  it('bloquea con 429 después de 3 solicitudes de recuperación por minuto', async () => {
+    const attempt = () =>
+      request(app.getHttpServer() as Server)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'alguien@correo.cl' });
+
+    for (let i = 0; i < 3; i++) {
+      await attempt().expect(204);
+    }
+    await attempt().expect(429);
+  });
+
   it('bloquea con 429 después de 10 intentos por minuto', async () => {
     const attempt = () =>
       request(app.getHttpServer() as Server)

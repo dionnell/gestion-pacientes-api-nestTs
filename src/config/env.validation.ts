@@ -17,6 +17,13 @@ const envSchema = z.object({
   ACCESS_TOKEN_TTL_MINUTES: z.coerce.number().int().positive().default(15),
   REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
   // En producción con front y API en dominios distintos (Vercel + Render) usar "none".
+  // Correo (Resend). Sin RESEND_API_KEY no se envían correos reales.
+  RESEND_API_KEY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
+  EMAIL_FROM: z.string().min(3).default('Pacientes <onboarding@resend.dev>'),
+  PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(30),
   // Solo para tests: desactiva el límite de peticiones.
   DISABLE_RATE_LIMIT: z.enum(['true', 'false']).default('false'),
   COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),

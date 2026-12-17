@@ -59,6 +59,16 @@ export class PrismaAccountRepository implements AccountRepository {
     return row ? toAccount(row) : null;
   }
 
+  async updatePasswordHash(
+    userId: string,
+    passwordHash: string,
+  ): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { passwordHash },
+    });
+  }
+
   async createOrganizationWithAdmin(
     input: NewOrganizationAdmin,
   ): Promise<Account> {

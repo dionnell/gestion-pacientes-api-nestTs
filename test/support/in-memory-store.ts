@@ -12,6 +12,11 @@ import {
   RefreshTokenRepository,
   StoredRefreshToken,
 } from '../../src/modules/auth/domain/refresh-token.repository';
+import {
+  EmailSender,
+  type EmailMessage,
+} from '../../src/common/email/email-sender';
+import { PasswordResetTokenRepository } from '../../src/modules/auth/domain/password-reset-token.repository';
 import type {
   AuditEvent,
   NewAuditEntry,
@@ -57,6 +62,15 @@ export class InMemoryStore {
   organizations = new Map<string, string>(); // id -> nombre
   users: UserRecord[] = [];
   refreshTokens: (StoredRefreshToken & { tokenHash: string })[] = [];
+  passwordResetTokens: {
+    id: string;
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+    usedAt: Date | null;
+    createdAt: Date;
+  }[] = [];
+  sentEmails: EmailMessage[] = [];
   patients: (Patient & { organizationId: string })[] = [];
   consents: (PatientConsent & {
     organizationId: string;
@@ -83,6 +97,12 @@ export class InMemoryAccountRepository extends AccountRepository {
   findById(id: string): Promise<Account | null> {
     const user = this.store.users.find((u) => u.id === id);
     return Promise.resolve(user ? this.toAccount(user) : null);
+  }
+
+  updatePasswordHash(userId: string, passwordHash: string): Promise<void> {
+    const user = this.store.users.find((u) => u.id === userId);
+    if (user) user.passwordHash = passwordHash;
+    return Promise.resolve();
   }
 
   createOrganizationWithAdmin(input: NewOrganizationAdmin): Promise<Account> {
@@ -350,5 +370,60 @@ export class InMemoryAuditLogRepository extends AuditLogRepository {
         )
         .reverse(),
     );
+  }
+}
+
+export class InMemoryPasswordResetTokenRepository extends PasswordResetTokenRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  create(input: {
+    userId: string;
+    tokenHash: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    this.store.passwordResetTokens.push({
+      id: randomUUID(),
+      usedAt: null,
+      createdAt: new Date(),
+      ...input,
+    });
+    return Promise.resolve();
+  }
+
+  hasRecentRequest(userId: string, since: Date): Promise<boolean> {
+    return Promise.resolve(
+      this.store.passwordResetTokens.some(
+        (t) => t.userId === userId && t.createdAt >= since,
+      ),
+    );
+  }
+
+  invalidateAllForUser(userId: string): Promise<void> {
+    for (const token of this.store.passwordResetTokens) {
+      if (token.userId === userId && !token.usedAt) token.usedAt = new Date();
+    }
+    return Promise.resolve();
+  }
+
+  claim(tokenHash: string, now: Date): Promise<{ userId: string } | null> {
+    const token = this.store.passwordResetTokens.find(
+      (t) => t.tokenHash === tokenHash && !t.usedAt && t.expiresAt > now,
+    );
+    if (!token) return Promise.resolve(null);
+    token.usedAt = now;
+    return Promise.resolve({ userId: token.userId });
+  }
+}
+
+export class InMemoryEmailSender extends EmailSender {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  send(message: EmailMessage): Promise<void> {
+    this.store.sentEmails.push(message);
+    return Promise.resolve();
   }
 }

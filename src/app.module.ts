@@ -4,6 +4,7 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { JwtAuthGuard } from './common/auth/guards/jwt-auth.guard';
 import { RolesGuard } from './common/auth/guards/roles.guard';
+import { EmailModule } from './common/email/email.module';
 import { SecurityModule } from './common/security/security.module';
 import { Env, validateEnv } from './config/env.validation';
 import { PrismaModule } from './infrastructure/database/prisma.module';
@@ -25,6 +26,7 @@ import { UsersModule } from './modules/users/users.module';
     }),
     PrismaModule,
     SecurityModule,
+    EmailModule,
     HealthModule,
     AuthModule,
     UsersModule,
