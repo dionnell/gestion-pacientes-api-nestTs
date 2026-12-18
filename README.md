@@ -56,6 +56,7 @@ src/
     ├── users/                 # equipo de la organización (Fase 1)
     ├── patients/              # pacientes y consentimiento informado (Fase 2)
     ├── audit/                 # registro de auditoría (Fase 2)
+    ├── agenda/                # citas, horarios, bloqueos y sesiones recurrentes (Fase 3)
     └── health/                # módulo de ejemplo
         ├── domain/            # tipos y puertos (sin dependencias de Nest ni Prisma)
         ├── application/       # casos de uso (un archivo por acción)
@@ -190,9 +191,59 @@ Sube la carpeta `prisma/migrations` al repositorio.
 - Crear un paciente con consentimientos, y su registro de auditoría, son operaciones consecutivas, no una sola transacción. Si una falla a medias, el paciente queda creado y el consentimiento se puede registrar desde su ficha.
 - Los datos del paciente aún no están cifrados a nivel de campo (previsto en la Fase 7).
 
+## Agenda (Fase 3)
+
+| Ruta | Quién | Qué hace |
+| --- | --- | --- |
+| `GET /api/professionals` | todos | Profesionales activos con su duración de cita y horario |
+| `GET /api/professionals/:id/settings` | todos | Configuración de un profesional |
+| `PUT /api/professionals/:id/settings` | ADMIN o el propio profesional | Duración de las citas (**mínimo 45 min**) y horario de atención |
+| `GET /api/agenda?from=&to=&professionalId=` | todos* | Citas y bloqueos de un rango (máximo 42 días) |
+| `POST /api/appointments` | todos* | Agenda una cita o una **serie recurrente** |
+| `PATCH /api/appointments/:id/status` | todos* | Confirmada, realizada, no asistió, cancelada |
+| `PATCH /api/appointments/:id/reschedule` | todos* | Mueve la cita (vuelve a "agendada") |
+| `POST /api/appointments/:id/cancel-series` | todos* | Cancela esta y las siguientes de la serie |
+| `POST /api/time-blocks` / `DELETE /api/time-blocks/:id` | todos* | Bloquea o libera horarios (vacaciones, feriados, cierres) |
+
+\* Un profesional solo ve y gestiona su propia agenda; administración y secretaría, la de cualquiera. Bloquear a **toda la consulta** (feriados, cierres) lo hacen solo administración y secretaría.
+
+Reglas:
+
+- **Duración configurable por cada profesional, mínimo 45 minutos** (en tramos de 5, máximo 240). Es la que se propone al agendar; en cada cita se puede cambiar, siempre respetando el mínimo.
+- **Horario de atención por defecto: lunes a viernes de 10:00 a 18:00** (configurable por día, entre las 07:00 y las 21:00). Una cita debe caber completa dentro del horario.
+- **Nunca dos citas a la vez para un profesional:** la API lo valida antes de guardar y, como última defensa, lo garantiza la base de datos con una *exclusion constraint* (ver abajo). Los extremos no chocan: una cita que termina a las 10:45 permite otra que empieza a las 10:45. Las citas canceladas o con "no asistió" liberan el horario.
+- **Sesiones recurrentes:** `recurrence: { everyWeeks: 1-4, weekdays: [1..7], occurrences: 2-60 }`. Ej: "todos los martes a las 10:00 durante 8 semanas", o "lunes, miércoles y viernes durante 6 semanas". Si alguna sesión no se puede agendar, la API responde **409 con la lista de conflictos y no crea nada**; con `skipConflicts: true` agenda las libres y devuelve las omitidas. La serie se crea en una sola sentencia SQL (todas o ninguna). La hora de cada sesión se mantiene aunque cambie el horario de verano.
+- **Feriados y cierres:** se cargan como bloqueos de toda la consulta (no hay una lista fija de feriados: cambia cada año y las fuentes difieren). Un bloqueo no cancela las citas que ya existían en ese horario; la respuesta indica cuántas quedaron afectadas.
+- **Zona horaria:** las fechas se guardan en UTC (`timestamptz`) y la API recibe y entrega las horas de agenda en **America/Santiago** (`date: "2026-12-22"`, `time: "10:00"`). La lógica está en `common/time/clinic-time.ts` (Luxon) y tiene tests del cambio de horario.
+- No se puede agendar antes del día de hoy, ni para pacientes archivados.
+
+### Migración (importante)
+
+Esta fase agrega tablas (`professional_settings`, `time_blocks`) y una restricción de PostgreSQL que Prisma no puede expresar. Hazlo en tres pasos:
+
+```bash
+# 1. Crea la migración sin aplicarla
+npx prisma migrate dev --create-only --name agenda
+
+# 2. Abre prisma/migrations/<fecha>_agenda/migration.sql y pega AL FINAL
+#    todo el contenido de prisma/sql/fase-3-appointments-no-overlap.sql
+
+# 3. Aplícala
+npx prisma migrate dev
+```
+
+Sube la carpeta `prisma/migrations` al repositorio (en producción se aplica con `prisma migrate deploy`). Necesitas la extensión `btree_gist`, que Neon permite.
+
+### Limitaciones conocidas
+
+- Se reprograma una cita a la vez (no una serie completa).
+- Un profesional no puede agendar fuera de su horario aunque quiera hacer una excepción: debe ampliar su horario temporalmente.
+- Crear las citas y su registro de auditoría son pasos consecutivos, no una transacción.
+- La zona horaria es fija (Chile continental). Si algún día se atienden otras zonas, pasa a ser un dato de la organización.
+
 ## Base de datos
 
-El esquema está en `prisma/schema.prisma` (tablas y columnas en snake_case). La **constraint anti solapamiento de citas** no se puede expresar en Prisma: está en `prisma/sql/fase-3-appointments-no-overlap.sql`, con las instrucciones para aplicarla en la Fase 3.
+El esquema está en `prisma/schema.prisma` (tablas y columnas en snake_case). La **constraint anti solapamiento de citas** no se puede expresar en Prisma: está en `prisma/sql/fase-3-appointments-no-overlap.sql` (ver la sección Agenda).
 
 Las fechas se guardan en UTC (`timestamptz`) y se muestran en `America/Santiago`.
 

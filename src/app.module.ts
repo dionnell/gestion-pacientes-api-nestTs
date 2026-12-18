@@ -8,6 +8,7 @@ import { EmailModule } from './common/email/email.module';
 import { SecurityModule } from './common/security/security.module';
 import { Env, validateEnv } from './config/env.validation';
 import { PrismaModule } from './infrastructure/database/prisma.module';
+import { AgendaModule } from './modules/agenda/agenda.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { PatientsModule } from './modules/patients/patients.module';
@@ -31,6 +32,7 @@ import { UsersModule } from './modules/users/users.module';
     AuthModule,
     UsersModule,
     PatientsModule,
+    AgendaModule,
   ],
   providers: [
     // Orden importante: límite de peticiones -> autenticación -> roles.

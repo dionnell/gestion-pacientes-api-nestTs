@@ -93,6 +93,14 @@ describe('applyTenantScope', () => {
     ).toThrow();
   });
 
+  it('acota también la configuración de agenda y los bloqueos', () => {
+    for (const model of ['ProfessionalSettings', 'TimeBlock']) {
+      const result = applyTenantScope(model, 'findMany', {}, ORG);
+
+      expect(result.where).toEqual({ organizationId: ORG });
+    }
+  });
+
   it('rechaza operaciones que no puede acotar (upsert)', () => {
     expect(() =>
       applyTenantScope(

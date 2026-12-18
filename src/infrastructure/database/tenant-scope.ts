@@ -17,6 +17,8 @@ export const TENANT_MODELS: ReadonlySet<string> = new Set([
   'TreatmentGoal',
   'Indication',
   'AuditLog',
+  'ProfessionalSettings',
+  'TimeBlock',
 ]);
 
 const FILTERED_OPERATIONS: ReadonlySet<string> = new Set([

@@ -1,4 +1,27 @@
 import { randomUUID } from 'node:crypto';
+import {
+  AppointmentRepository,
+  PatientDirectory,
+  ProfessionalDirectory,
+  ProfessionalSettingsRepository,
+  TimeBlockRepository,
+  type AppointmentFilter,
+  type PatientSummary,
+  type Professional,
+} from '../../src/modules/agenda/domain/agenda.repositories';
+import {
+  ACTIVE_STATUSES,
+  SlotTakenError,
+  type AppointmentStatus,
+  type AppointmentView,
+  type NewAppointment,
+} from '../../src/modules/agenda/domain/appointment';
+import type { ProfessionalSettings } from '../../src/modules/agenda/domain/professional-settings';
+import {
+  overlaps,
+  type TimeRange,
+} from '../../src/modules/agenda/domain/slot-rules';
+import type { TimeBlock } from '../../src/modules/agenda/domain/time-block';
 import type {
   ProfessionType,
   UserRole,
@@ -71,6 +94,21 @@ export class InMemoryStore {
     createdAt: Date;
   }[] = [];
   sentEmails: EmailMessage[] = [];
+  appointments: {
+    id: string;
+    organizationId: string;
+    patientId: string;
+    professionalId: string;
+    startsAt: Date;
+    endsAt: Date;
+    status: AppointmentStatus;
+    recurrenceId: string | null;
+  }[] = [];
+  timeBlocks: (Omit<TimeBlock, 'professionalName'> & {
+    organizationId: string;
+  })[] = [];
+  professionalSettings: (ProfessionalSettings & { organizationId: string })[] =
+    [];
   patients: (Patient & { organizationId: string })[] = [];
   consents: (PatientConsent & {
     organizationId: string;
@@ -425,5 +463,322 @@ export class InMemoryEmailSender extends EmailSender {
   send(message: EmailMessage): Promise<void> {
     this.store.sentEmails.push(message);
     return Promise.resolve();
+  }
+}
+
+export class InMemoryAppointmentRepository extends AppointmentRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  listBetween(
+    organizationId: string,
+    range: TimeRange,
+    filter: AppointmentFilter,
+  ): Promise<AppointmentView[]> {
+    return Promise.resolve(
+      this.store.appointments
+        .filter((a) => a.organizationId === organizationId)
+        .filter((a) => overlaps(a, range))
+        .filter(
+          (a) =>
+            !filter.professionalId ||
+            a.professionalId === filter.professionalId,
+        )
+        .filter((a) => !filter.patientId || a.patientId === filter.patientId)
+        .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
+        .map((a) => this.toView(a)),
+    );
+  }
+
+  findById(
+    organizationId: string,
+    id: string,
+  ): Promise<AppointmentView | null> {
+    const found = this.store.appointments.find(
+      (a) => a.id === id && a.organizationId === organizationId,
+    );
+    return Promise.resolve(found ? this.toView(found) : null);
+  }
+
+  listBusyRanges(
+    organizationId: string,
+    professionalId: string,
+    range: TimeRange,
+    excludeId?: string,
+  ): Promise<TimeRange[]> {
+    return Promise.resolve(
+      this.store.appointments
+        .filter((a) => a.organizationId === organizationId)
+        .filter((a) => a.professionalId === professionalId)
+        .filter((a) => ACTIVE_STATUSES.includes(a.status))
+        .filter((a) => a.id !== excludeId)
+        .filter((a) => overlaps(a, range))
+        .map(({ startsAt, endsAt }) => ({ startsAt, endsAt })),
+    );
+  }
+
+  createMany(
+    organizationId: string,
+    items: NewAppointment[],
+  ): Promise<AppointmentView[]> {
+    // Imita la restricción "appointments_no_overlap" de PostgreSQL: todo o nada.
+    const staged = [...this.store.appointments];
+    const created: typeof this.store.appointments = [];
+    for (const item of items) {
+      const clash = [...staged, ...created].some(
+        (a) =>
+          a.professionalId === item.professionalId &&
+          ACTIVE_STATUSES.includes(a.status) &&
+          overlaps(a, item),
+      );
+      if (clash) return Promise.reject(new SlotTakenError());
+      created.push({ ...item, organizationId, status: 'SCHEDULED' });
+    }
+    this.store.appointments.push(...created);
+    return Promise.resolve(created.map((a) => this.toView(a)));
+  }
+
+  update(
+    organizationId: string,
+    id: string,
+    changes: Partial<TimeRange> & { status?: AppointmentStatus },
+  ): Promise<AppointmentView | null> {
+    const found = this.store.appointments.find(
+      (a) => a.id === id && a.organizationId === organizationId,
+    );
+    if (!found) return Promise.resolve(null);
+
+    const next = { ...found, ...changes };
+    const clash = this.store.appointments.some(
+      (a) =>
+        a.id !== id &&
+        a.professionalId === next.professionalId &&
+        ACTIVE_STATUSES.includes(a.status) &&
+        ACTIVE_STATUSES.includes(next.status) &&
+        overlaps(a, next),
+    );
+    if (clash) return Promise.reject(new SlotTakenError());
+
+    Object.assign(found, changes);
+    return Promise.resolve(this.toView(found));
+  }
+
+  cancelFollowing(
+    organizationId: string,
+    recurrenceId: string,
+    from: Date,
+  ): Promise<number> {
+    let count = 0;
+    for (const a of this.store.appointments) {
+      if (
+        a.organizationId === organizationId &&
+        a.recurrenceId === recurrenceId &&
+        a.startsAt >= from &&
+        ACTIVE_STATUSES.includes(a.status)
+      ) {
+        a.status = 'CANCELLED';
+        count += 1;
+      }
+    }
+    return Promise.resolve(count);
+  }
+
+  countActiveOverlapping(
+    organizationId: string,
+    range: TimeRange,
+    professionalId: string | null,
+  ): Promise<number> {
+    return Promise.resolve(
+      this.store.appointments.filter(
+        (a) =>
+          a.organizationId === organizationId &&
+          ACTIVE_STATUSES.includes(a.status) &&
+          overlaps(a, range) &&
+          (!professionalId || a.professionalId === professionalId),
+      ).length,
+    );
+  }
+
+  private toView(a: InMemoryStore['appointments'][number]): AppointmentView {
+    const patient = this.store.patients.find((p) => p.id === a.patientId);
+    const professional = this.store.users.find(
+      (u) => u.id === a.professionalId,
+    );
+    return {
+      id: a.id,
+      startsAt: a.startsAt,
+      endsAt: a.endsAt,
+      status: a.status,
+      recurrenceId: a.recurrenceId,
+      patient: {
+        id: a.patientId,
+        firstName: patient?.firstName ?? '',
+        lastName: patient?.lastName ?? '',
+      },
+      professional: {
+        id: a.professionalId,
+        firstName: professional?.firstName ?? '',
+        lastName: professional?.lastName ?? '',
+        profession: professional?.profession ?? null,
+      },
+    };
+  }
+}
+
+export class InMemoryTimeBlockRepository extends TimeBlockRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  listBetween(
+    organizationId: string,
+    range: TimeRange,
+    professionalId?: string,
+  ): Promise<TimeBlock[]> {
+    return Promise.resolve(
+      this.store.timeBlocks
+        .filter((b) => b.organizationId === organizationId)
+        .filter((b) => overlaps(b, range))
+        .filter(
+          (b) =>
+            !professionalId ||
+            b.professionalId === null ||
+            b.professionalId === professionalId,
+        )
+        .map((b) => this.toBlock(b)),
+    );
+  }
+
+  create(
+    organizationId: string,
+    data: {
+      professionalId: string | null;
+      startsAt: Date;
+      endsAt: Date;
+      reason: string;
+    },
+  ): Promise<TimeBlock> {
+    const block = { id: randomUUID(), organizationId, ...data };
+    this.store.timeBlocks.push(block);
+    return Promise.resolve(this.toBlock(block));
+  }
+
+  findById(organizationId: string, id: string): Promise<TimeBlock | null> {
+    const block = this.store.timeBlocks.find(
+      (b) => b.id === id && b.organizationId === organizationId,
+    );
+    return Promise.resolve(block ? this.toBlock(block) : null);
+  }
+
+  delete(organizationId: string, id: string): Promise<boolean> {
+    const before = this.store.timeBlocks.length;
+    this.store.timeBlocks = this.store.timeBlocks.filter(
+      (b) => !(b.id === id && b.organizationId === organizationId),
+    );
+    return Promise.resolve(this.store.timeBlocks.length < before);
+  }
+
+  private toBlock(b: InMemoryStore['timeBlocks'][number]): TimeBlock {
+    const user = this.store.users.find((u) => u.id === b.professionalId);
+    return {
+      id: b.id,
+      professionalId: b.professionalId,
+      professionalName: user ? `${user.firstName} ${user.lastName}` : null,
+      startsAt: b.startsAt,
+      endsAt: b.endsAt,
+      reason: b.reason,
+    };
+  }
+}
+
+export class InMemoryProfessionalSettingsRepository extends ProfessionalSettingsRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  find(
+    organizationId: string,
+    professionalId: string,
+  ): Promise<ProfessionalSettings | null> {
+    return Promise.resolve(
+      this.store.professionalSettings.find(
+        (s) =>
+          s.organizationId === organizationId &&
+          s.professionalId === professionalId,
+      ) ?? null,
+    );
+  }
+
+  listByOrganization(organizationId: string): Promise<ProfessionalSettings[]> {
+    return Promise.resolve(
+      this.store.professionalSettings.filter(
+        (s) => s.organizationId === organizationId,
+      ),
+    );
+  }
+
+  save(organizationId: string, settings: ProfessionalSettings): Promise<void> {
+    this.store.professionalSettings = this.store.professionalSettings.filter(
+      (s) =>
+        !(
+          s.organizationId === organizationId &&
+          s.professionalId === settings.professionalId
+        ),
+    );
+    this.store.professionalSettings.push({ ...settings, organizationId });
+    return Promise.resolve();
+  }
+}
+
+export class InMemoryProfessionalDirectory extends ProfessionalDirectory {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  list(organizationId: string): Promise<Professional[]> {
+    return Promise.resolve(
+      this.store.users
+        .filter((u) => u.organizationId === organizationId && u.isActive)
+        .flatMap((u) =>
+          u.profession
+            ? [
+                {
+                  id: u.id,
+                  firstName: u.firstName,
+                  lastName: u.lastName,
+                  profession: u.profession,
+                  role: u.role,
+                },
+              ]
+            : [],
+        ),
+    );
+  }
+
+  async find(organizationId: string, id: string): Promise<Professional | null> {
+    return (await this.list(organizationId)).find((p) => p.id === id) ?? null;
+  }
+}
+
+export class InMemoryPatientDirectory extends PatientDirectory {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  find(organizationId: string, id: string): Promise<PatientSummary | null> {
+    const patient = this.store.patients.find(
+      (p) => p.id === id && p.organizationId === organizationId,
+    );
+    return Promise.resolve(
+      patient
+        ? {
+            id: patient.id,
+            firstName: patient.firstName,
+            lastName: patient.lastName,
+            status: patient.status,
+          }
+        : null,
+    );
   }
 }

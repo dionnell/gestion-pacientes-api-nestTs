@@ -71,6 +71,8 @@ model Organization {
   treatmentGoals   TreatmentGoal[]
   indications      Indication[]
   auditLogs        AuditLog[]
+  professionalSettings ProfessionalSettings[]
+  timeBlocks       TimeBlock[]
 
   @@map("organizations")
 }
@@ -96,6 +98,8 @@ model User {
   refreshTokens RefreshToken[]
   recordedConsents Consent[]
   passwordResetTokens PasswordResetToken[]
+  professionalSettings ProfessionalSettings?
+  timeBlocks TimeBlock[]
 
   @@index([organizationId])
   @@map("users")
@@ -295,4 +299,40 @@ model PasswordResetToken {
 
   @@index([userId])
   @@map("password_reset_tokens")
+}
+
+// Configuración de agenda de cada profesional: duración de las citas y horario de atención.
+model ProfessionalSettings {
+  id                         String   @id @default(uuid()) @db.Uuid
+  organizationId             String   @map("organization_id") @db.Uuid
+  userId                     String   @unique @map("user_id") @db.Uuid
+  appointmentDurationMinutes Int      @default(45) @map("appointment_duration_minutes")
+  // { "1": { "start": "10:00", "end": "18:00" }, ..., "6": null, "7": null }  (1 = lunes ... 7 = domingo)
+  workingHours               Json     @map("working_hours")
+  createdAt                  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("professional_settings")
+}
+
+// Horario bloqueado: vacaciones, reuniones, feriados o cierres.
+// Sin profesional (professional_id nulo) = bloquea a toda la consulta.
+model TimeBlock {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  professionalId String?  @map("professional_id") @db.Uuid
+  startsAt       DateTime @map("starts_at") @db.Timestamptz(6)
+  endsAt         DateTime @map("ends_at") @db.Timestamptz(6)
+  reason         String
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  organization Organization @relation(fields: [organizationId], references: [id])
+  professional User?        @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, startsAt])
+  @@map("time_blocks")
 }
