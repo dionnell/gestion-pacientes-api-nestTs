@@ -1,4 +1,4 @@
-import { startOfLocalDay, toLocal } from '../../../common/time/clinic-time';
+import { toLocal } from '../../../common/time/clinic-time';
 import { isWithinWorkingHours, type WorkingHours } from './working-hours';
 
 export interface TimeRange {
@@ -11,7 +11,7 @@ export type SlotViolation =
 
 export const VIOLATION_MESSAGES: Record<SlotViolation, string> = {
   INVALID_TIME: 'Esa hora no existe ese día (cambio de horario)',
-  PAST: 'La fecha ya pasó',
+  PAST: 'La fecha y hora ya pasaron: la cita debe ser posterior al momento actual',
   OUTSIDE_HOURS: 'Está fuera del horario de atención del profesional',
   BLOCKED: 'El horario está bloqueado',
   OVERLAP: 'El profesional ya tiene una cita en ese horario',
@@ -39,8 +39,8 @@ export function findSlotViolation(
   slot: TimeRange,
   context: SlotContext,
 ): SlotViolation | null {
-  // Se permite agendar durante el día de hoy aunque la hora ya haya pasado.
-  if (slot.startsAt < startOfLocalDay(toLocal(context.now).date)) return 'PAST';
+  // La cita debe empezar después de este mismo instante (no basta con que sea hoy).
+  if (slot.startsAt <= context.now) return 'PAST';
 
   const start = toLocal(slot.startsAt);
   const end = toLocal(slot.endsAt);

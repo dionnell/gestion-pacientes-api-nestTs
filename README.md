@@ -215,7 +215,7 @@ Reglas:
 - **Sesiones recurrentes:** `recurrence: { everyWeeks: 1-4, weekdays: [1..7], occurrences: 2-60 }`. Ej: "todos los martes a las 10:00 durante 8 semanas", o "lunes, miércoles y viernes durante 6 semanas". Si alguna sesión no se puede agendar, la API responde **409 con la lista de conflictos y no crea nada**; con `skipConflicts: true` agenda las libres y devuelve las omitidas. La serie se crea en una sola sentencia SQL (todas o ninguna). La hora de cada sesión se mantiene aunque cambie el horario de verano.
 - **Feriados y cierres:** se cargan como bloqueos de toda la consulta (no hay una lista fija de feriados: cambia cada año y las fuentes difieren). Un bloqueo no cancela las citas que ya existían en ese horario; la respuesta indica cuántas quedaron afectadas.
 - **Zona horaria:** las fechas se guardan en UTC (`timestamptz`) y la API recibe y entrega las horas de agenda en **America/Santiago** (`date: "2026-12-22"`, `time: "10:00"`). La lógica está en `common/time/clinic-time.ts` (Luxon) y tiene tests del cambio de horario.
-- No se puede agendar antes del día de hoy, ni para pacientes archivados.
+- **Solo se puede agendar después del momento actual:** una cita debe empezar estrictamente después de la fecha y hora de ahora (hora de Chile). Si son las 17:00 del 18/12/2026, no se puede agendar a las 16:59 ni a las 17:00; la primera hora posible es las 17:05. Rige al agendar, en cada sesión de una serie y al reprogramar. Tampoco se puede agendar para pacientes archivados.
 
 ### Migración (importante)
 
@@ -237,6 +237,7 @@ Sube la carpeta `prisma/migrations` al repositorio (en producción se aplica con
 ### Limitaciones conocidas
 
 - Se reprograma una cita a la vez (no una serie completa).
+- La hora "actual" la entrega un reloj inyectable (`common/time/clock.ts`), lo que permite probar la regla con una hora fija.
 - Un profesional no puede agendar fuera de su horario aunque quiera hacer una excepción: debe ampliar su horario temporalmente.
 - Crear las citas y su registro de auditoría son pasos consecutivos, no una transacción.
 - La zona horaria es fija (Chile continental). Si algún día se atienden otras zonas, pasa a ser un dato de la organización.

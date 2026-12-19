@@ -11,6 +11,7 @@ import {
   timeToMinutes,
   toLocal,
 } from '../../../common/time/clinic-time';
+import { Clock } from '../../../common/time/clock';
 import { AuditTrail } from '../../audit/application/audit-trail.service';
 import { assertCanManageAgendaOf } from '../domain/agenda-permissions';
 import {
@@ -49,6 +50,7 @@ export class UpdateAppointmentStatusUseCase {
   constructor(
     private readonly appointments: AppointmentRepository,
     private readonly audit: AuditTrail,
+    private readonly clock: Clock,
   ) {}
 
   async execute(
@@ -63,7 +65,7 @@ export class UpdateAppointmentStatusUseCase {
         'No se puede cambiar el estado de la cita a ese valor',
       );
     }
-    if (requiresStarted(status) && current.startsAt > new Date()) {
+    if (requiresStarted(status) && current.startsAt > this.clock.now()) {
       throw new ConflictException(
         'Solo se puede marcar como realizada o inasistencia una cita que ya comenzó',
       );
@@ -97,6 +99,7 @@ export class RescheduleAppointmentUseCase {
     private readonly blocks: TimeBlockRepository,
     private readonly settings: ProfessionalSettingsRepository,
     private readonly audit: AuditTrail,
+    private readonly clock: Clock,
   ) {}
 
   async execute(
@@ -148,7 +151,7 @@ export class RescheduleAppointmentUseCase {
     ]);
 
     const violation = findSlotViolation(slot, {
-      now: new Date(),
+      now: this.clock.now(),
       workingHours: settings.workingHours,
       busy,
       blocks,

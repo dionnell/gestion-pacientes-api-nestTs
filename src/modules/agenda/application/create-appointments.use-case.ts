@@ -11,6 +11,7 @@ import {
   localToUtc,
   timeToMinutes,
 } from '../../../common/time/clinic-time';
+import { Clock } from '../../../common/time/clock';
 import { AuditTrail } from '../../audit/application/audit-trail.service';
 import { assertCanManageAgendaOf } from '../domain/agenda-permissions';
 import {
@@ -76,6 +77,7 @@ export class CreateAppointmentsUseCase {
     private readonly professionals: ProfessionalDirectory,
     private readonly patients: PatientDirectory,
     private readonly audit: AuditTrail,
+    private readonly clock: Clock,
   ) {}
 
   async execute(
@@ -154,7 +156,7 @@ export class CreateAppointmentsUseCase {
         ])
       : [[], []];
 
-    const now = new Date();
+    const now = this.clock.now();
     const conflicts: SlotConflict[] = [];
     const available: NewAppointment[] = [];
     const recurrenceId = input.recurrence ? randomUUID() : null;

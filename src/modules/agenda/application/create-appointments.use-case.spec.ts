@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { DateTime } from 'luxon';
 import type { AuthenticatedUser } from '../../../common/auth/authenticated-user';
+import type { Clock } from '../../../common/time/clock';
 import { AuditTrail } from '../../audit/application/audit-trail.service';
 import {
   AppointmentRepository,
@@ -58,6 +59,7 @@ function build(createMany: jest.Mock) {
   } as unknown as PatientDirectory;
   const record = jest.fn().mockResolvedValue(undefined);
   const audit = { record } as unknown as AuditTrail;
+  const clock: Clock = { now: () => new Date() };
 
   return {
     useCase: new CreateAppointmentsUseCase(
@@ -67,6 +69,7 @@ function build(createMany: jest.Mock) {
       professionals,
       patients,
       audit,
+      clock,
     ),
     record,
   };

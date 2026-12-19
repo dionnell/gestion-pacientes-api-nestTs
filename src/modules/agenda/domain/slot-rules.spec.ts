@@ -108,12 +108,52 @@ describe('findSlotViolation', () => {
     ).toBeNull();
   });
 
-  it('rechaza días anteriores a hoy, pero permite horas anteriores del mismo día', () => {
+  it('rechaza todo lo que empiece antes de la hora actual, aunque sea hoy', () => {
+    // Ahora son las 12:00 del jueves 17.
     expect(
       findSlotViolation(slot('2026-12-16', '10:00', '10:45'), context()),
     ).toBe('PAST');
     expect(
       findSlotViolation(slot('2026-12-17', '10:00', '10:45'), context()),
+    ).toBe('PAST');
+    expect(
+      findSlotViolation(slot('2026-12-17', '11:55', '12:40'), context()),
+    ).toBe('PAST');
+  });
+
+  it('la cita debe ser posterior a la hora actual: justo a esa hora tampoco', () => {
+    expect(
+      findSlotViolation(slot('2026-12-17', '12:00', '12:45'), context()),
+    ).toBe('PAST');
+    expect(
+      findSlotViolation(slot('2026-12-17', '12:05', '12:50'), context()),
     ).toBeNull();
+  });
+
+  it('con las 17:00, las 16:59 no se pueden agendar pero las 17:05 sí', () => {
+    const at17 = context({ now: localToUtc('2026-12-18', '17:00') as Date });
+
+    expect(findSlotViolation(slot('2026-12-18', '16:55', '17:40'), at17)).toBe(
+      'PAST',
+    );
+    expect(findSlotViolation(slot('2026-12-18', '17:00', '17:45'), at17)).toBe(
+      'PAST',
+    );
+    expect(
+      findSlotViolation(slot('2026-12-18', '17:05', '17:50'), at17),
+    ).toBeNull();
+  });
+
+  it('un segundo después de la hora en punto ya cuenta como pasado', () => {
+    const justAfter = new Date(
+      (localToUtc('2026-12-18', '17:00') as Date).getTime() + 1000,
+    );
+
+    expect(
+      findSlotViolation(
+        slot('2026-12-18', '17:00', '17:45'),
+        context({ now: justAfter }),
+      ),
+    ).toBe('PAST');
   });
 });
